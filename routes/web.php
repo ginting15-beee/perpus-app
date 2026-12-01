@@ -1,32 +1,86 @@
+
 <?php
 
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
-// Memanggil Controller
+// Import Controller
 use App\Http\Controllers\BookController;
 use App\Http\Controllers\MemberController;
 
-// Halaman utama
+/*
+|--------------------------------------------------------------------------
+| HALAMAN UTAMA
+|--------------------------------------------------------------------------
+*/
+
 Route::get('/', function () {
     return redirect()->route('dashboard');
 });
 
-// Route Dashboard dan CRUD
+/*
+|--------------------------------------------------------------------------
+| ROUTE YANG MEMBUTUHKAN LOGIN
+|--------------------------------------------------------------------------
+*/
+
 Route::middleware(['auth'])->group(function () {
 
-    // Halaman Dashboard
+    /*
+    |--------------------------------------------------------------------------
+    | DASHBOARD
+    |--------------------------------------------------------------------------
+    */
+
     Route::get('/dashboard', function () {
         return Inertia::render('Dashboard');
     })->name('dashboard');
 
-    // CRUD Data Buku
+
+    /*
+    |--------------------------------------------------------------------------
+    | ROUTE AJAX / JSON
+    | Harus diletakkan sebelum Route::resource()
+    |--------------------------------------------------------------------------
+    */
+
+    // Pencarian data buku
+    Route::get('/books/search', [BookController::class, 'search'])
+        ->name('books.search');
+
+    // Pencarian data anggota
+    Route::get('/members/search', [MemberController::class, 'search'])
+        ->name('members.search');
+
+    // Validasi NIS/NIM secara realtime
+    Route::get('/members/cek-nis', [MemberController::class, 'cekNis'])
+        ->name('members.cek-nis');
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | ROUTE CRUD BUKU
+    |--------------------------------------------------------------------------
+    */
+
     Route::resource('books', BookController::class);
 
-    // CRUD Data Anggota
+
+    /*
+    |--------------------------------------------------------------------------
+    | ROUTE CRUD ANGGOTA
+    |--------------------------------------------------------------------------
+    */
+
     Route::resource('members', MemberController::class);
 
 });
 
-// Route autentikasi
+
+/*
+|--------------------------------------------------------------------------
+| ROUTE AUTENTIKASI LARAVEL BREEZE
+|--------------------------------------------------------------------------
+*/
+
 require __DIR__.'/auth.php';

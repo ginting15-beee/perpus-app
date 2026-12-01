@@ -9,13 +9,15 @@ use Inertia\Inertia;
 
 class MemberController extends Controller
 {
-    // 1. Menampilkan daftar anggota dan fitur pencarian
+    // 1. Daftar anggota
     public function index(Request $request)
     {
-        $members = Member::when($request->search, function ($query, $search) {
+        $members = Member::when($request->filled('search'), function ($query) use ($request) {
+            $search = $request->search;
+
             $query->where(function ($q) use ($search) {
                 $q->where('nama', 'like', "%{$search}%")
-                  ->orWhere('nis_nim', 'like', "%{$search}%");
+                    ->orWhere('nis_nim', 'like', "%{$search}%");
             });
         })
         ->latest()
@@ -28,13 +30,50 @@ class MemberController extends Controller
         ]);
     }
 
-    // 2. Menampilkan form tambah anggota
+    // 2. AJAX pencarian anggota
+    public function search(Request $request)
+    {
+        $kataKunci = $request->query('q', '');
+
+        $members = Member::where(function ($query) use ($kataKunci) {
+            $query->where('nama', 'like', "%{$kataKunci}%")
+                ->orWhere('nis_nim', 'like', "%{$kataKunci}%");
+        })
+        ->latest()
+        ->limit(10)
+        ->get(['id', 'nama', 'nis_nim', 'no_hp', 'foto']);
+
+        return response()->json($members);
+    }
+
+    // 3. Validasi NIS/NIM realtime
+    public function cekNis(Request $request)
+    {
+        $nisNim = $request->query('nis_nim', '');
+        $abaikanId = $request->query('abaikan');
+
+        $sudahDipakai = false;
+
+        if ($nisNim !== '') {
+            $sudahDipakai = Member::where('nis_nim', $nisNim)
+                ->when($abaikanId, function ($query, $id) {
+                    $query->where('id', '!=', $id);
+                })
+                ->exists();
+        }
+
+        return response()->json([
+            'tersedia' => !$sudahDipakai,
+        ]);
+    }
+
+    // 4. Form tambah anggota
     public function create()
     {
         return Inertia::render('Members/Create');
     }
 
-    // 3. Menyimpan data anggota baru
+    // 5. Simpan anggota
     public function store(Request $request)
     {
         $validated = $request->validate([
@@ -44,20 +83,19 @@ class MemberController extends Controller
             'foto' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
         ]);
 
-        // Upload foto jika tersedia
         if ($request->hasFile('foto')) {
             $validated['foto'] = $request->file('foto')
                 ->store('members', 'public');
         }
 
-        // Simpan data anggota
         Member::create($validated);
 
-        return redirect()->route('members.index')
+        return redirect()
+            ->route('members.index')
             ->with('success', 'Anggota berhasil ditambahkan.');
     }
 
-    // 4. Menampilkan detail anggota
+    // 6. Detail anggota
     public function show(Member $member)
     {
         return Inertia::render('Members/Show', [
@@ -65,7 +103,7 @@ class MemberController extends Controller
         ]);
     }
 
-    // 5. Menampilkan form edit anggota
+    // 7. Form edit anggota
     public function edit(Member $member)
     {
         return Inertia::render('Members/Edit', [
@@ -73,7 +111,7 @@ class MemberController extends Controller
         ]);
     }
 
-    // 6. Memperbarui data anggota
+    // 8. Update anggota
     public function update(Request $request, Member $member)
     {
         $validated = $request->validate([
@@ -83,38 +121,33 @@ class MemberController extends Controller
             'foto' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
         ]);
 
-        // Upload foto baru jika tersedia
         if ($request->hasFile('foto')) {
-
-            // Hapus foto lama
             if ($member->foto) {
                 Storage::disk('public')->delete($member->foto);
             }
 
-            // Simpan foto baru
             $validated['foto'] = $request->file('foto')
                 ->store('members', 'public');
         }
 
-        // Update data anggota
         $member->update($validated);
 
-        return redirect()->route('members.index')
+        return redirect()
+            ->route('members.index')
             ->with('success', 'Data anggota berhasil diperbarui.');
     }
 
-    // 7. Menghapus data anggota
+    // 9. Hapus anggota
     public function destroy(Member $member)
     {
-        // Hapus foto dari storage
         if ($member->foto) {
             Storage::disk('public')->delete($member->foto);
         }
 
-        // Hapus data dari database
         $member->delete();
 
-        return redirect()->route('members.index')
+        return redirect()
+            ->route('members.index')
             ->with('success', 'Anggota berhasil dihapus.');
     }
 }
