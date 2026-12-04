@@ -1,226 +1,348 @@
 
 <script setup>
-import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
-import { Head, Link, useForm } from '@inertiajs/vue3'
-import { ref } from 'vue'
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
+import { useForm } from '@inertiajs/vue3';
+import { ref, watch, onBeforeUnmount } from 'vue';
+import axios from 'axios';
 
-// Menerima data anggota dari MemberController
 const props = defineProps({
-    member: Object,
-})
+    member: {
+        type: Object,
+        required: true,
+    },
+});
 
 // Form edit anggota
 const form = useForm({
     _method: 'put',
-    nama: props.member.nama,
-    nis_nim: props.member.nis_nim,
+    nama: props.member.nama ?? '',
+    nis_nim: props.member.nis_nim ?? '',
     no_hp: props.member.no_hp ?? '',
     foto: null,
-})
+});
 
-// Preview foto baru
-const pratinjau = ref(null)
+// Pratinjau foto baru
+const pratinjau = ref(null);
 
-// Fungsi memilih foto baru
+// Status validasi NIS/NIM
+const statusNis = ref('');
+
+let timerNis = null;
+let permintaanNis = null;
+
+// Memilih foto baru
 function pilihFoto(event) {
-    const berkas = event.target.files[0]
+    const berkas = event.target.files[0];
+
+    if (pratinjau.value) {
+        URL.revokeObjectURL(pratinjau.value);
+        pratinjau.value = null;
+    }
+
+    form.foto = berkas ?? null;
 
     if (berkas) {
-        form.foto = berkas
-        pratinjau.value = URL.createObjectURL(berkas)
-    } else {
-        form.foto = null
-        pratinjau.value = null
+        pratinjau.value = URL.createObjectURL(berkas);
     }
 }
 
-// Fungsi menyimpan perubahan
+// Memeriksa NIS/NIM ke server
+async function periksaNis() {
+    if (permintaanNis) {
+        permintaanNis.abort();
+    }
+
+    const controller = new AbortController();
+    permintaanNis = controller;
+
+    const nilaiNis = form.nis_nim.trim();
+
+    statusNis.value = 'memeriksa';
+
+    try {
+        const respons = await axios.get(
+            route('members.cek-nis'),
+            {
+                params: {
+                    nis_nim: nilaiNis,
+                    abaikan: props.member.id,
+                },
+                signal: controller.signal,
+            }
+        );
+
+        // Abaikan hasil permintaan yang sudah tidak berlaku
+        if (permintaanNis !== controller) return;
+
+        statusNis.value = respons.data.tersedia
+            ? 'tersedia'
+            : 'terpakai';
+
+    } catch (error) {
+        if (
+            error.name === 'CanceledError' ||
+            error.code === 'ERR_CANCELED'
+        ) {
+            return;
+        }
+
+        statusNis.value = 'gagal';
+    }
+}
+
+// Pantau perubahan NIS/NIM
+watch(() => form.nis_nim, (nilai) => {
+    clearTimeout(timerNis);
+
+    if (permintaanNis) {
+        permintaanNis.abort();
+        permintaanNis = null;
+    }
+
+    if (!nilai || nilai.trim() === '') {
+        statusNis.value = '';
+        return;
+    }
+
+    // Jika tidak berubah dari NIS/NIM lama,
+    // tidak perlu meminta pemeriksaan ke server.
+    if (nilai.trim() === String(props.member.nis_nim).trim()) {
+        statusNis.value = '';
+        return;
+    }
+
+    statusNis.value = '';
+
+    timerNis = setTimeout(() => {
+        periksaNis();
+    }, 500);
+});
+
+// Bersihkan timer dan pratinjau ketika halaman ditinggalkan
+onBeforeUnmount(() => {
+    clearTimeout(timerNis);
+
+    if (permintaanNis) {
+        permintaanNis.abort();
+    }
+
+    if (pratinjau.value) {
+        URL.revokeObjectURL(pratinjau.value);
+    }
+});
+
+// Simpan perubahan anggota
 function submit() {
+    if (statusNis.value === 'terpakai') {
+        return;
+    }
+
     form.post(route('members.update', props.member.id), {
         forceFormData: true,
-        preserveScroll: true,
         onSuccess: () => {
-            pratinjau.value = null
+            form.foto = null;
+            statusNis.value = '';
+            pratinjau.value = null;
         },
-    })
+    });
 }
 </script>
 
 <template>
-    <Head title="Edit Anggota" />
-
     <AuthenticatedLayout>
+        <div class="p-4">
 
-        <template #header>
-            <h2 class="text-xl font-semibold text-gray-800">
+            <h1 class="text-xl font-bold mb-4">
                 Edit Anggota
-            </h2>
-        </template>
+            </h1>
 
-        <div class="p-6">
+            <form
+                @submit.prevent="submit"
+                class="mt-3 space-y-4"
+                enctype="multipart/form-data"
+            >
 
-            <div class="max-w-xl rounded-lg bg-white p-6 shadow">
+                <!-- Nama -->
+                <div>
+                    <label class="block font-medium mb-1">
+                        Nama
+                    </label>
 
-                <h1 class="mb-6 text-xl font-bold">
-                    Form Edit Anggota
-                </h1>
+                    <input
+                        v-model="form.nama"
+                        type="text"
+                        class="w-full rounded border-gray-300"
+                        placeholder="Masukkan nama anggota"
+                        required
+                    >
 
-                <form
-                    @submit.prevent="submit"
-                    class="space-y-4"
-                >
+                    <div
+                        v-if="form.errors.nama"
+                        class="text-red-600 text-sm mt-1"
+                    >
+                        {{ form.errors.nama }}
+                    </div>
+                </div>
 
-                    <!-- Nama -->
-                    <div>
-                        <label class="mb-1 block font-medium">
-                            Nama
-                        </label>
+                <!-- NIS/NIM -->
+                <div>
+                    <label class="block font-medium mb-1">
+                        NIS/NIM
+                    </label>
 
-                        <input
-                            v-model="form.nama"
-                            type="text"
-                            class="w-full rounded border px-3 py-2"
-                        >
+                    <input
+                        v-model="form.nis_nim"
+                        type="text"
+                        class="w-full rounded border-gray-300"
+                        placeholder="Masukkan NIS/NIM"
+                        required
+                    >
 
-                        <div
-                            v-if="form.errors.nama"
-                            class="mt-1 text-sm text-red-600"
-                        >
-                            {{ form.errors.nama }}
-                        </div>
+                    <div
+                        v-if="statusNis === 'memeriksa'"
+                        class="text-gray-500 text-sm mt-1"
+                    >
+                        Memeriksa NIS/NIM...
                     </div>
 
-                    <!-- NIS/NIM -->
-                    <div>
-                        <label class="mb-1 block font-medium">
-                            NIS/NIM
-                        </label>
-
-                        <input
-                            v-model="form.nis_nim"
-                            type="text"
-                            class="w-full rounded border px-3 py-2"
-                        >
-
-                        <div
-                            v-if="form.errors.nis_nim"
-                            class="mt-1 text-sm text-red-600"
-                        >
-                            {{ form.errors.nis_nim }}
-                        </div>
+                    <div
+                        v-else-if="statusNis === 'tersedia'"
+                        class="text-green-700 text-sm mt-1"
+                    >
+                        NIS/NIM ini tersedia.
                     </div>
 
-                    <!-- No HP -->
-                    <div>
-                        <label class="mb-1 block font-medium">
-                            No. HP
-                        </label>
-
-                        <input
-                            v-model="form.no_hp"
-                            type="text"
-                            class="w-full rounded border px-3 py-2"
-                        >
-
-                        <div
-                            v-if="form.errors.no_hp"
-                            class="mt-1 text-sm text-red-600"
-                        >
-                            {{ form.errors.no_hp }}
-                        </div>
+                    <div
+                        v-else-if="statusNis === 'terpakai'"
+                        class="text-red-600 text-sm mt-1"
+                    >
+                        NIS/NIM sudah digunakan anggota lain.
                     </div>
 
-                    <!-- Foto lama -->
-                    <div>
-                        <label class="mb-2 block font-medium">
-                            Foto Saat Ini
-                        </label>
-
-                        <img
-                            v-if="props.member.foto"
-                            :src="`/storage/${props.member.foto}`"
-                            alt="Foto anggota"
-                            class="h-32 w-32 rounded border object-cover"
-                        >
-
-                        <span
-                            v-else
-                            class="text-sm text-gray-500"
-                        >
-                            Belum ada foto.
-                        </span>
+                    <div
+                        v-else-if="statusNis === 'gagal'"
+                        class="text-yellow-700 text-sm mt-1"
+                    >
+                        Pemeriksaan otomatis gagal.
+                        Server akan memvalidasi kembali saat disimpan.
                     </div>
 
-                    <!-- Upload foto baru -->
-                    <div>
-                        <label class="mb-1 block font-medium">
-                            Ganti Foto
-                        </label>
+                    <div
+                        v-if="form.errors.nis_nim"
+                        class="text-red-600 text-sm mt-1"
+                    >
+                        {{ form.errors.nis_nim }}
+                    </div>
+                </div>
 
-                        <p class="mb-2 text-sm text-gray-500">
-                            Kosongkan jika tidak ingin mengganti foto.
-                            Format JPG, JPEG, PNG atau WEBP. Maksimal 2 MB.
+                <!-- Nomor HP -->
+                <div>
+                    <label class="block font-medium mb-1">
+                        No. HP
+                    </label>
+
+                    <input
+                        v-model="form.no_hp"
+                        type="text"
+                        class="w-full rounded border-gray-300"
+                        placeholder="Masukkan nomor HP"
+                    >
+
+                    <div
+                        v-if="form.errors.no_hp"
+                        class="text-red-600 text-sm mt-1"
+                    >
+                        {{ form.errors.no_hp }}
+                    </div>
+                </div>
+
+                <!-- Foto lama -->
+                <div>
+                    <label class="block font-medium mb-2">
+                        Foto Saat Ini
+                    </label>
+
+                    <img
+                        v-if="member.foto"
+                        :src="`/storage/${member.foto}`"
+                        alt="Foto anggota saat ini"
+                        class="h-32 w-32 rounded object-cover border"
+                    >
+
+                    <span v-else class="text-gray-500 text-sm">
+                        Belum ada foto.
+                    </span>
+                </div>
+
+                <!-- Foto baru -->
+                <div>
+                    <label class="block font-medium mb-1">
+                        Ganti Foto
+                    </label>
+
+                    <p class="text-gray-500 text-sm mb-2">
+                        Kosongkan jika tidak ingin mengganti foto.
+                        Format JPG, PNG, atau WEBP maksimal 2 MB.
+                    </p>
+
+                    <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        @change="pilihFoto"
+                        class="w-full"
+                    >
+
+                    <div
+                        v-if="form.errors.foto"
+                        class="text-red-600 text-sm mt-1"
+                    >
+                        {{ form.errors.foto }}
+                    </div>
+
+                    <!-- Pratinjau foto baru -->
+                    <div v-if="pratinjau" class="mt-3">
+                        <p class="text-sm mb-2">
+                            Pratinjau Foto Baru:
                         </p>
 
-                        <input
-                            type="file"
-                            accept="image/jpeg,image/png,image/webp"
-                            @change="pilihFoto"
-                            class="w-full rounded border p-2"
+                        <img
+                            :src="pratinjau"
+                            alt="Pratinjau foto baru"
+                            class="h-32 w-32 rounded object-cover border"
                         >
-
-                        <div
-                            v-if="form.errors.foto"
-                            class="mt-1 text-sm text-red-600"
-                        >
-                            {{ form.errors.foto }}
-                        </div>
-
-                        <!-- Preview foto baru -->
-                        <div v-if="pratinjau" class="mt-3">
-
-                            <p class="mb-2 text-sm font-medium">
-                                Preview Foto Baru:
-                            </p>
-
-                            <img
-                                :src="pratinjau"
-                                alt="Preview foto baru"
-                                class="h-32 w-32 rounded border object-cover"
-                            >
-
-                        </div>
                     </div>
+                </div>
 
-                    <!-- Tombol -->
-                    <div class="flex gap-3 pt-3">
+                <!-- Tombol -->
+                <div class="flex gap-2">
 
-                        <button
-                            type="submit"
-                            :disabled="form.processing"
-                            class="rounded bg-blue-600 px-5 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
-                        >
-                            {{
-                                form.processing
-                                    ? 'Menyimpan...'
-                                    : 'Simpan Perubahan'
-                            }}
-                        </button>
+                    <button
+                        type="submit"
+                        :disabled="
+                            form.processing ||
+                            statusNis === 'terpakai' ||
+                            statusNis === 'memeriksa'
+                        "
+                        class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+                    >
+                        {{
+                            form.processing
+                                ? 'Menyimpan...'
+                                : 'Simpan Perubahan'
+                        }}
+                    </button>
 
-                        <Link
-                            href="/members"
-                            class="rounded bg-gray-500 px-5 py-2 text-white hover:bg-gray-600"
-                        >
-                            Kembali
-                        </Link>
+                    <button
+                        type="button"
+                        @click="$inertia.visit(route('members.index'))"
+                        class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600"
+                    >
+                        Kembali
+                    </button>
 
-                    </div>
+                </div>
 
-                </form>
-
-            </div>
-
+            </form>
         </div>
-
     </AuthenticatedLayout>
 </template>

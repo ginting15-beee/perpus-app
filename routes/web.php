@@ -7,6 +7,7 @@ use Inertia\Inertia;
 // Import Controller
 use App\Http\Controllers\BookController;
 use App\Http\Controllers\MemberController;
+use App\Http\Controllers\LoanController;
 
 /*
 |--------------------------------------------------------------------------
@@ -73,6 +74,19 @@ Route::middleware(['auth'])->group(function () {
     */
 
     Route::resource('members', MemberController::class);
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | ROUTE PEMINJAMAN
+    |--------------------------------------------------------------------------
+    | Hanya index, create, dan store.
+    | Pengembalian akan dibuat pada Pertemuan 12.
+    |--------------------------------------------------------------------------
+    */
+
+    Route::resource('loans', LoanController::class)
+        ->only(['index', 'create', 'store']);
 
 });
 
